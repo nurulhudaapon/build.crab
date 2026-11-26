@@ -16,7 +16,10 @@ pub const Target = struct {
     }
 
     pub fn fromQuery(io: std.Io, query: std.Target.Query) !Target {
-        const target = try std.zig.system.resolveTargetQuery(io, query);
+        var arena: std.heap.ArenaAllocator = .init(std.heap.page_allocator);
+        defer arena.deinit();
+        var diags: std.zig.system.ResolveTargetDiagnostics = .none;
+        const target = try std.zig.system.resolveTargetQuery(io, arena.allocator(), query, &diags);
         return fromZig(target);
     }
 
@@ -294,7 +297,7 @@ pub const Os = union(enum) {
             .cuda => .cuda,
             .tvos => .tvos,
             .watchos => .watchos,
-            .hermit => .hermit,
+            // .hermit => .hermit,
             .hurd => .hurd,
             .wasi => if (os.version_range.semver.includesVersion(.{ .major = 0, .minor = 1, .patch = 0 }))
                 .wasip1
@@ -364,49 +367,49 @@ pub const Env = union(enum) {
     pub fn fromZig(target: std.Target) error{Unsupported}!Env {
         return switch (target.abi) {
             .none => blk: {
-                if (target.cpu.arch.isRISCV())
+                if (target.cpu.arch.isRiscv())
                     break :blk switch (target.ofmt) {
                         .elf => .elf,
                         else => error.Unsupported,
                     };
                 if (target.os.tag == .maccatalyst) break :blk .macabi;
+                // `.eabihf` is now `.none` in Zig
+                if (target.cpu.arch.isArm() and target.os.tag == .freestanding) break :blk .eabihf;
                 break :blk .none;
             },
+            // Zig folds float/word-size variants into the arch, so derive Rust's env from both.
             .gnu => blk: {
                 // Rust only seems to have `-msvc` and `-gnullvm` for `aarch64-windows`
                 // https://doc.rust-lang.org/rustc/platform-support/pc-windows-gnullvm.html
                 if (target.cpu.arch == .aarch64 and
                     target.os.tag == .windows) break :blk .gnullvm;
+                if (target.cpu.arch.isArm()) break :blk .gnueabihf;
+                if (target.cpu.arch.isMips64()) break :blk .gnuabi64;
                 break :blk .gnu;
             },
-            .gnuabi64 => .gnuabi64,
-            .gnueabi => .gnueabi,
-            .gnueabihf => .gnueabihf,
+            .gnusf => if (target.cpu.arch.isArm()) .gnueabi else error.Unsupported,
             .gnux32 => .gnux32,
-            .eabi => .eabi,
-            .eabihf => .eabihf,
+            .sf => if (target.cpu.arch.isArm()) .eabi else error.Unsupported,
             .android => switch (target.cpu.arch) {
                 .aarch64, .riscv64, .x86, .x86_64 => .android,
                 else => .androideabi,
             },
-            .androideabi => .androideabi,
-            .musl => .musl,
-            .muslabi64 => .muslabi64,
-            .musleabi => switch (target.cpu.arch) {
-                // Rust just uses `musl` instead of `musleabi`
-                .mips => .musl,
-                else => .musleabi,
+            .musl => blk: {
+                if (target.cpu.arch.isArm()) break :blk .musleabihf;
+                if (target.cpu.arch.isMips64()) break :blk .muslabi64;
+                break :blk .musl;
             },
-            .musleabihf => switch (target.cpu.arch) {
-                // Rust has hardfloat enabled for powerpc/musl
-                .powerpc => .musl,
-                else => .musleabihf,
+            .muslsf => blk: {
+                if (target.cpu.arch.isArm()) break :blk .musleabi;
+                // Rust just uses `musl` for soft-float mips
+                if (target.cpu.arch == .mips or target.cpu.arch == .mipsel) break :blk .musl;
+                break :blk error.Unsupported;
             },
             .msvc => .msvc,
             .ohos => .ohos,
             .simulator => .sim,
 
-            // .code16, .itanium, .cygnus, .gnuabin32, .gnuf32, .gnusf, .gnu_ilp32, .ilp32, .muslabin32, .muslx32, .ohoseabi
+            // .call0, .f32, .ilp32, .n32*, .x32*, .gnuf32, .gnun32*, .muslf32, .musln32*, .muslx32, .ohossf
             else => error.Unsupported,
         };
     }

@@ -255,10 +255,7 @@ fn write_dep_file(allocator: std.mem.Allocator, io: std.Io, cwd: std.Io.Dir, dep
                 }
             },
             else => |err| {
-                var error_buf: std.ArrayList(u8) = .empty;
-                defer error_buf.deinit(allocator);
-                try err.printError(allocator, &error_buf);
-                @panic(try std.fmt.allocPrint(allocator, "failed parsing {s}: {s}", .{ dep_file_path, error_buf.items }));
+                @panic(try std.fmt.allocPrint(allocator, "failed parsing {s}: {f}", .{ dep_file_path, err }));
             },
         }
     }
